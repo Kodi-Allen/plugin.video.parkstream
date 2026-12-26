@@ -5,6 +5,7 @@
 """Resolve public South Park episode pages to current playback manifests."""
 
 import json
+import re
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 
@@ -93,6 +94,33 @@ def extract_stitched_stream(data):
 	if not _is_http_url(source):
 		raise StreamResolutionError("Playback manifest is unavailable")
 	return manifest_type, source
+
+
+def reduce_master_playlist(text, base_url, limit=0):
+	"""Keep the best picture (within limit bits per second, 0 = any) and all of its audio tracks.
+
+	Kodi opens every listed quality before it starts and gives up after 30 seconds.
+	Returns None if the playlist does not look as expected.
+	"""
+	lines = [line.strip() for line in text.splitlines() if line.strip()]
+	qualities = []
+	for index, line in enumerate(lines[:-1]):
+		bandwidth = re.search(r"[:,]BANDWIDTH=(\d+)", line)
+		if line.startswith("#EXT-X-STREAM-INF:") and bandwidth and not lines[index + 1].startswith("#"):
+			qualities.append((int(bandwidth.group(1)), line, lines[index + 1]))
+	if not qualities or lines[0] != "#EXTM3U":
+		return None
+	qualities.sort()
+	fitting = [quality for quality in qualities if not limit or quality[0] <= limit]
+	best = fitting[-1] if fitting else qualities[0]
+	result = ["#EXTM3U"]
+	group = re.search(r'AUDIO="([^"]+)"', best[1])
+	for line in lines:
+		if group and line.startswith("#EXT-X-MEDIA:TYPE=AUDIO") and 'GROUP-ID="{}"'.format(group.group(1)) in line:
+			result.append(re.sub(r'URI="([^"]+)"', lambda uri: 'URI="{}"'.format(urljoin(base_url, uri.group(1))), line))
+	result.append(re.sub(r',SUBTITLES="[^"]*"', "", best[1]))
+	result.append(urljoin(base_url, best[2]))
+	return "\n".join(result) + "\n"
 
 
 def _fetch_json(http_get, url, description):

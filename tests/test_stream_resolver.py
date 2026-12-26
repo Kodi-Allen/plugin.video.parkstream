@@ -3,6 +3,8 @@
 import json
 import unittest
 
+import stream_resolver
+
 from stream_resolver import (
 	StreamResolutionError,
 	build_episode_page_url,
@@ -98,6 +100,38 @@ class StreamResolverTests(unittest.TestCase):
 	def test_region_page_urls(self):
 		self.assertEqual(build_episode_page_url("de", "/folgen/x"), "https://www.southpark.de/folgen/x")
 		self.assertEqual(build_episode_page_url("eu", "/episodes/x"), "https://www.southparkstudios.com/episodes/x")
+
+
+class MasterPlaylistTest(unittest.TestCase):
+	MASTER = """#EXTM3U
+
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="Deutsch",LANGUAGE="de",URI="a/index-f8-a1.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="English",LANGUAGE="en",URI="a/index-f9-a1.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="other",NAME="Low",LANGUAGE="de",URI="a/low.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs0",NAME="Deutsch",URI="a/index-f10.m3u8"
+#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=901837,RESOLUTION=640x360,AUDIO="audio0",SUBTITLES="subs0"
+a/index-f1-v1.m3u8
+#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=4352869,RESOLUTION=1920x1080,AUDIO="audio0",SUBTITLES="subs0"
+a/index-f7-v1.m3u8
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=9999999,URI="a/index-f1-v1.m3u8?iframes=1"
+"""
+
+	def test_best_quality_and_all_audio_tracks(self):
+		result = stream_resolver.reduce_master_playlist(self.MASTER, "https://cdn.example/x/master.m3u8?t=1").splitlines()
+		self.assertEqual(len(result), 5)
+		self.assertIn('LANGUAGE="de",URI="https://cdn.example/x/a/index-f8-a1.m3u8"', result[1])
+		self.assertIn('LANGUAGE="en",URI="https://cdn.example/x/a/index-f9-a1.m3u8"', result[2])
+		self.assertEqual(result[3], '#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=4352869,RESOLUTION=1920x1080,AUDIO="audio0"')
+		self.assertEqual(result[4], "https://cdn.example/x/a/index-f7-v1.m3u8")
+
+	def test_bandwidth_limit(self):
+		for limit, expected in ((0, "f7"), (5000000, "f7"), (2000000, "f1"), (100000, "f1")):
+			result = stream_resolver.reduce_master_playlist(self.MASTER, "https://cdn.example/x/", limit)
+			self.assertIn("index-{}-v1".format(expected), result.splitlines()[-1])
+
+	def test_other_playlists_are_left_alone(self):
+		for text in ("", "<html>", "#EXTM3U\n#EXTINF:5,\nsegment.ts\n"):
+			self.assertIsNone(stream_resolver.reduce_master_playlist(text, "https://cdn.example/"))
 
 
 if __name__ == "__main__":

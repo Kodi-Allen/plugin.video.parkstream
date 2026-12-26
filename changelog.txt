@@ -1,3 +1,12 @@
+1.1.0 (ParkStream)
+- Episode list, titles, descriptions and pictures come directly from the official South Park websites
+- New seasons appear by themselves as soon as the site plays them
+- Episodes the site has locked at your location are no longer listed
+- Follows the official redirect to the site for your country; "North America[EN]" now plays in the USA
+- Episodes start faster: Kodi gets the best quality only instead of opening all seven first
+- Spanish and Portuguese settings fall back to English where the site offers no such edition
+- Keeps the last episode list when the site cannot be reached
+- Removed the playback fallback for a video service that no longer exists
 1.0.2 (ParkStream)
 - Removed inputstream.adaptive completely; ParkStream plays HLS streams through Kodi's own player
 1.0.1 (ParkStream)

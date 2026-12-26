@@ -12,27 +12,31 @@ from the official South Park websites. Run from the repository root:
 import argparse
 import json
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.request import Request, urlopen
 
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36"
-REGIONS = {
-	"de": "https://www.southpark.de",
-	"eu": "https://www.southparkstudios.com",
-	"en": "https://www.southparkstudios.com",
-	"es": "https://www.southparkstudios.com",
-	"se": "https://www.southparkstudios.nu",
-	"br": "https://www.southparkstudios.com.br",
-	"lat": "https://www.southpark.lat",
-}
-DATA_URL = "https://raw.githubusercontent.com/wargio/plugin.video.southpark_unofficial/addon-data/addon-data-{}.json"
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from catalogue import fetch_episodes
+from stream_resolver import REGION_DOMAINS
 
 
 def _get_json(url):
 	request = Request(url, headers={"User-Agent": USER_AGENT})
 	with urlopen(request, timeout=30) as response:
 		return json.loads(response.read().decode("utf-8"))
+
+
+def _get_text(url):
+	with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=30) as response:
+		return response.read().decode("utf-8")
+
+
+def _landing_url(url):
+	with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=30) as response:
+		return response.geturl()
 
 
 def _video_detail(value):
@@ -80,13 +84,9 @@ def _metadata(detail):
 def _episode_candidates(regions):
 	candidates = {}
 	for region in regions:
-		data = _get_json(DATA_URL.format(region))
-		for season in data.get("seasons", []):
-			for episode in season:
-				uuid = episode.get("uuid")
-				path = episode.get("url")
-				if uuid and path:
-					candidates.setdefault(uuid, []).append(REGIONS[region] + path)
+		for episode in fetch_episodes(region, _landing_url, _get_text):
+			if episode["available"]:
+				candidates.setdefault(episode["uuid"], []).append(episode["url"])
 	return candidates
 
 
@@ -108,7 +108,7 @@ def main():
 	parser = argparse.ArgumentParser()
 	parser.add_argument("--output", default=os.path.join("resources", "data", "episode-metadata.json"))
 	parser.add_argument("--workers", type=int, default=8)
-	parser.add_argument("--regions", nargs="+", choices=sorted(REGIONS), default=list(REGIONS))
+	parser.add_argument("--regions", nargs="+", choices=sorted(REGION_DOMAINS), default=["de", "en"])
 	args = parser.parse_args()
 
 	candidates = _episode_candidates(args.regions)

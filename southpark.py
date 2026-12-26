@@ -13,8 +13,8 @@ import xbmcplugin
 import xbmcgui
 import xbmcaddon
 import time
-import base64
-from stream_resolver import StreamResolutionError, resolve_episode_stream
+from catalogue import fetch_episodes
+from stream_resolver import StreamResolutionError, reduce_master_playlist, resolve_episode_stream
 
 # .major cannot be used in older versions, like kodi 16.
 IS_PY3 = sys.version_info[0] > 2
@@ -35,6 +35,8 @@ if KODI_VERSION_MAJOR > 18:
 USER_AGENT = 'Mozilla/5.0 (Windows NT 6.1; rv:25.0) Gecko/20100101 Firefox/25.0'
 WARNING_TIMEOUT_LONG  = 7000
 WARNING_TIMEOUT_SHORT = 3000
+HTTP_TIMEOUT = 20
+CATALOGUE_MAX_AGE = 12 * 3600
 
 SHOW_TITLE     = "South Park"
 IMAGE_HOST_OLD = "images.viacbs.tech"
@@ -65,15 +67,6 @@ def _unescape(s):
 	for code in htmlCodes:
 		s = s.replace(code[1], code[0])
 	return s
-
-def _datetime(strdate):
-	date  = time.strptime(strdate, '%Y-%m-%d %H:%M:%S.%f')
-	return datetime.datetime(year=date.tm_year, \
-		month=date.tm_mon, \
-		day=date.tm_mday, \
-		hour=date.tm_hour, \
-		minute=date.tm_min, \
-		second=date.tm_sec)
 
 def _date(string):
 	if string != "":
@@ -147,7 +140,7 @@ def _http_get(url, json=False):
 		return None
 	req = Request(url)
 	req.add_header('User-Agent', USER_AGENT)
-	response = urlopen(req)
+	response = urlopen(req, timeout=HTTP_TIMEOUT)
 	data = response.read()
 	response.close()
 	if IS_PY3:
@@ -155,6 +148,24 @@ def _http_get(url, json=False):
 	if json:
 		data = _json.loads(data, strict=False)
 	return data
+
+def _landing_url(url):
+	req = Request(url)
+	req.add_header('User-Agent', USER_AGENT)
+	response = urlopen(req, timeout=HTTP_TIMEOUT)
+	try:
+		return response.geturl()
+	finally:
+		response.close()
+
+def _bandwidth_limit():
+	"""Kodi's own limit for internet connections in bits per second, 0 = none"""
+	try:
+		answer = xbmc.executeJSONRPC(_json.dumps({"jsonrpc": "2.0", "id": 1,
+			"method": "Settings.GetSettingValue", "params": {"setting": "network.bandwidth"}}))
+		return int(_json.loads(answer)["result"]["value"]) * 1000
+	except (KeyError, TypeError, ValueError):
+		return 0
 
 def _decode_dictionary(string):
 	newd = {}
@@ -185,65 +196,33 @@ def _premier_timeout(premiere):
 		return "%02dd %02dh %02dm".format(days, hours, mins)
 	return "{:02d}d {:02d}h {:02d}m".format(days, hours, mins)
 
-def _dk(obj, keys, default=None):
-	if not isinstance(obj, list) and not isinstance(obj, dict):
-		return default
-	for k in keys:
-		if not isinstance(k, int) and "|" in k and isinstance(obj, list):
-			t = k.split("|")
-			found = None
-			for o in obj:
-				if t[0] not in o:
-					return default
-				elif o[t[0]] == t[1]:
-					found = o
-					break
-			if found == None:
-				#log_debug("not found: {}".format(k))
-				return default
-			obj = found
-		elif isinstance(obj, dict) and k not in obj:
-			#log_debug("not found: {}".format(k))
-			return default
-		elif isinstance(obj, list) and isinstance(k, int) and k >= len(obj):
-			#log_debug("not found: {}".format(k))
-			return default
-		else:
-			obj = obj[k]
-	return obj
+def _read_catalogue(path):
+	try:
+		with open(path, "r", encoding="utf-8") as fp:
+			stored = _json.load(fp)
+		if stored["episodes"]:
+			return stored
+	except (IOError, OSError, ValueError, KeyError, TypeError):
+		pass
+	return None
 
 def _load_data(lang, path):
-	path = path.format(lang)
-	addon_data = None
-	if os.path.isfile(path):
-		try:
-			with open(path, "r") as fp:
-				addon_data = _json.load(fp, strict=False)
-			if "date" in addon_data:
-				if addon_data["date"] != None:
-					now   = datetime.datetime.now()
-					date  = _datetime(addon_data["date"])
-					delta = now - date
-					if (delta.seconds/3600) > 12:
-						addon_data = None
-				else:
-					addon_data = None
-			elif "seasons" not in addon_data or not isinstance(addon_data["seasons"], list):
-				addon_data = None
-		except Exception as e:
-			log_error(e)
-			addon_data = None
-
-	if addon_data == None:
-		url = "https://raw.githubusercontent.com/wargio/plugin.video.southpark_unofficial/addon-data/addon-data-{}.json".format(lang)
-		addon_data = _http_get(url, True)
-		addon_data["date"] = "{}".format(datetime.datetime.now())
-
-		with open(path,'w') as output:
-			output.truncate()
-			_json.dump(addon_data, output)
-
-	return SP_Data(addon_data["seasons"], addon_data["created"])
+	path   = path.format(lang)
+	stored = _read_catalogue(path)
+	if stored and 0 <= time.time() - stored.get("time", 0) < CATALOGUE_MAX_AGE:
+		return SP_Data(stored["episodes"])
+	try:
+		episodes = fetch_episodes(lang, _landing_url, _http_get)
+	except Exception as e:
+		log_error("Cannot load the episode list: {}".format(e))
+		# An older list is better than none
+		return SP_Data(stored["episodes"] if stored else [])
+	try:
+		with open(path, "w", encoding="utf-8") as output:
+			_json.dump({"time": time.time(), "episodes": episodes}, output)
+	except (IOError, OSError) as e:
+		log_error("Cannot store the episode list: {}".format(e))
+	return SP_Data(episodes)
 
 class SP_I18N(object):
 	"""South Park plugin I18N"""
@@ -294,7 +273,7 @@ class SP_Paths(object):
 		self.CLEARART         = self.translate_path('special://home/addons/{0}/resources/media/clearart.png'.format(addon_id))
 		self.BANNER           = self.translate_path('special://home/addons/{0}/resources/media/banner.jpg'.format(addon_id))
 		self.TEMPORARY_FOLDER = self.translate_path('special://temp/{0}'.format(addon_id))
-		self.PLUGIN_DATA      = os.path.join(self.TEMPORARY_FOLDER, 'data_{}.json')
+		self.PLUGIN_DATA      = os.path.join(self.TEMPORARY_FOLDER, 'catalogue_{}.json')
 		if not os.path.isdir(self.TEMPORARY_FOLDER):
 			os.mkdir(self.TEMPORARY_FOLDER, 0o755)
 
@@ -342,22 +321,23 @@ class SP_Options(object):
 		return self.addon.getSetting('notify_loading') != "false"
 
 class SP_Data(object):
-	"""Contains the data that is needed by the addon"""
-	def __init__(self, seasons, created):
+	"""The episodes that can be played at the viewer's location"""
+	def __init__(self, episodes):
 		super(SP_Data, self).__init__()
-		self.seasons = seasons
-		self.created = created
+		self.known = len(episodes) > 0
+		self.seasons = {}
+		for episode in episodes:
+			if episode["available"]:
+				self.seasons.setdefault(episode["season"], []).append(episode)
 
 	def random(self):
-		season  = random.randint(0, len(self.seasons) - 1)
-		episode = random.randint(0, len(self.seasons[season]) - 1)
-		return self.seasons[season][episode]
+		return random.choice([episode for episodes in self.seasons.values() for episode in episodes])
 
-	def episode(self, season, episode):
-		return self.seasons[season][episode]
-
-	def last_season(self):
-		return len(self.seasons) + 1
+	def episode(self, season, number):
+		for episode in self.seasons.get(season, []):
+			if episode["episode"] == number:
+				return episode
+		return None
 
 class SouthParkAddon(object):
 	"""South Park Addon"""
@@ -379,6 +359,10 @@ class SouthParkAddon(object):
 		uicon      = _encode(self.paths.PLUGIN_ICON);
 		uaddonname = _encode(self.addon_obj.getAddonInfo('name'))
 		xbmcgui.Dialog().notification(uaddonname, utext, uicon, utime)
+
+	def notify_no_episodes(self):
+		text = self.i18n.WARNING_UNAVAILABLE_EPISODE if self.data.known else self.i18n.ERROR_NO_INTERNET_CONNECTION
+		self.notify(text, WARNING_TIMEOUT_LONG)
 
 	def add_directory(self, name, season, mode, iconimage="DefaultFolder.png", plot="", premiered=""):
 		u = self.argv[0]+"?mode={0}&season={1}".format(mode, season)
@@ -441,7 +425,7 @@ class SouthParkAddon(object):
 	def create_episodes(self, season):
 		#log_debug("SEASON: {}".format(season))
 		xbmcplugin.addSortMethod(self.phandle, xbmcplugin.SORT_METHOD_EPISODE)
-		for episode in self.data.seasons[int(season) - 1]:
+		for episode in self.data.seasons.get(int(season), []):
 			self.add_episode(episode)
 		xbmcplugin.endOfDirectory(self.phandle, cacheToDisc=False)
 
@@ -456,46 +440,67 @@ class SouthParkAddon(object):
 		ep_aird    = episode['date']
 		ep_uuid    = episode['uuid']
 
-		if not episode.get('url') and len(episode['mediagen']) < 1:
-			ep_title += " [Unavailable]"
-			ep_mode = PLUGIN_MODE_UNAVAILABLE
-
-		self.add_entry(ep_title, ep_uuid, ep_mode, ep_image, ep_desc, ep_seas, ep_numb, ep_aird, is_playable=True, metadata=self.episode_metadata.get(ep_uuid))
+		metadata = self.episode_metadata.get(ep_uuid) or {"duration": episode["duration"]}
+		self.add_entry(ep_title, ep_uuid, ep_mode, ep_image, ep_desc, ep_seas, ep_numb, ep_aird, is_playable=True, metadata=metadata)
 
 	def create_menu(self):
+		if not self.data.seasons:
+			self.notify_no_episodes()
+			xbmcplugin.endOfDirectory(self.phandle, succeeded=False)
+			return
 		self.add_entry    (self.i18n.MENU_RANDOM_EPISODE   , '', PLUGIN_MODE_RANDOM  , self.paths.RANDOM_POSTER, is_playable=self.options.playrandom(), poster=self.paths.RANDOM_POSTER)
 		xbmcplugin.setContent(self.phandle, 'seasons')
 		#self.add_entry    (self.i18n.MENU_SEARCH_EPISODE   , '', PLUGIN_MODE_SEARCH  , self.paths.PLUGIN_ICON)
-		for i in range(1, self.data.last_season()):
+		for i in sorted(self.data.seasons):
 			dirname  = "{0} {1}".format(self.i18n.MENU_SEASON_EPISODE, i)
 			iconpath = "{0}{1}.jpg".format(self.paths.DEFAULT_IMGDIR, i)
+			if not os.path.isfile(iconpath):
+				iconpath = _artwork(self.data.seasons[i][0]["image"])
 			plot = _season_plot(self.season_plots, self.options.audio(True), i)
-			premiered = _season_premiere(self.data.seasons[i - 1])
+			premiered = _season_premiere(self.data.seasons[i])
 			self.add_directory(dirname, str(i), PLUGIN_MODE_SEASON, iconpath, plot, premiered)
 		xbmcplugin.endOfDirectory(self.phandle, cacheToDisc=False)
 
 	def create_random(self):
 		if not self.options.playrandom() and self.options.notify_loading():
 			self.notify(self.i18n.WARNING_LOADING_RANDOM_EPISODE, WARNING_TIMEOUT_SHORT)
-		retries = 0
-		while retries < 10:
-			retries += 1
-			episode_data = self.data.random()
-			if not episode_data.get('url') and len(episode_data['mediagen']) < 1:
-				log_error("Found locked episode '{0}'. trying again!".format(episode_data["title"]))
-				continue
+		if not self.data.seasons:
+			self.notify_no_episodes()
+		else:
+			episode = self.data.random()
 			if self.options.playrandom():
-				self.play_episode(episode_data['season'], episode_data['episode'])
-			else:
-				self.add_episode(episode_data)
-			break
-		if retries > 9:
-			log_error("Cannot find an episode to play!")
+				self.play_episode(episode["season"], episode["episode"])
+				return
+			self.add_episode(episode)
 		xbmcplugin.endOfDirectory(self.phandle, cacheToDisc=False)
 
+	def fast_playlist(self, source):
+		"""A local playlist with the best quality only; the original address if that fails."""
+		try:
+			req = Request(source)
+			req.add_header('User-Agent', USER_AGENT)
+			response = urlopen(req, timeout=HTTP_TIMEOUT)
+			try:
+				playlist = reduce_master_playlist(
+					response.read().decode("utf-8"), response.geturl(), _bandwidth_limit())
+			finally:
+				response.close()
+			if playlist:
+				# Not .m3u8: Kodi would take a local file of that name for a list of files
+				path = os.path.join(self.paths.TEMPORARY_FOLDER, "episode.hls")
+				with open(path, "w", encoding="utf-8") as output:
+					output.write(playlist)
+				return path
+		except Exception as e:
+			log_error("Cannot shorten the playlist: {}".format(e))
+		return source
 
 	def play_episode(self, season, episode):
-		data = self.data.episode(int(season) - 1, int(episode) - 1)
+		data = self.data.episode(int(season), int(episode))
+		if data is None:
+			self.notify(self.i18n.WARNING_UNAVAILABLE_EPISODE, WARNING_TIMEOUT_LONG)
+			xbmcplugin.endOfDirectory(self.phandle)
+			return
 		if self.options.notify_loading():
 			self.notify("{0} {1}".format(self.i18n.WARNING_LOADING, _encode(data["title"])), WARNING_TIMEOUT_SHORT)
 		streams   = []
@@ -504,39 +509,12 @@ class SouthParkAddon(object):
 			stream = resolve_episode_stream(
 				self.options.audio(True), data.get("url"), lambda url: _http_get(url, False))
 			if stream["manifest_type"] == "hls":
-				streams.append(stream["source"])
+				streams.append(self.fast_playlist(stream["source"]))
 				subtitles.append(None)
 			else:
 				log_error("Unsupported manifest type: {}".format(stream["manifest_type"]))
 		except StreamResolutionError as e:
 			log_error("Dynamic stream resolution failed: {}".format(e))
-
-		# Temporary fallback for old addon-data while MTVN still serves it.
-		if len(streams) < 1:
-			try:
-				for url in data["mediagen"]:
-					url = base64.b64decode(url.encode('ascii')).decode('ascii')
-					mediagen = _http_get(url, True)
-
-					subs = _dk(mediagen, ["package", "video", "item", 0, "transcript", 0, "typographic"], [])
-					subs = list(filter(lambda x: "format" in x and x["format"] == "vtt", subs))
-					if len(subs) > 0:
-						subtitles.append(subs[0]["src"])
-					else:
-						subtitles.append(None)
-
-					m3u8 = None
-					try:
-						m3u8 = _dk(mediagen, ["package", "video", "item", 0, "rendition", "src"], None)
-					except TypeError:
-						m3u8 = _dk(mediagen, ["package", "video", "item", 0, "rendition", 0, "src"], None)
-
-					if m3u8 == None:
-						raise Exception("invalid m3u8")
-					streams.append(m3u8)
-			except Exception as e:
-				streams = []
-				log_error(e)
 
 		if len(streams) < 1:
 			self.notify(self.i18n.WARNING_UNAVAILABLE_EPISODE, WARNING_TIMEOUT_LONG)

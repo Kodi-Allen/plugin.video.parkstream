@@ -22,6 +22,7 @@ The screenshot shows Kodi 21.1 with the Aeon Tajo skin; the appearance depends o
 ## Features
 
 - Playback from the official South Park video service through Kodi's own player
+- Episode list straight from the official site: new seasons appear by themselves as soon as they can be played
 - Season lists with covers, descriptions and premiere years
 - Episode list with official episode stills, air dates and runtimes
 - Show artwork (clear logo, clear art, banner, fan art) for Kodi skins that display it
@@ -77,12 +78,13 @@ a folder or return to ParkStream.
 
 ## Known limitations
 
-- Which episodes are available depends on your location and on the regional catalogue of the
-  official site. A few episodes are not offered in every language.
-- *North America[EN]* uses the English version of the official German-language site
-  (`southpark.de/en`). The [documented location tests](https://github.com/Kodi-Allen/kodi-repo/blob/main/docs/parkstream/README.md#locations)
-  were performed from Germany; availability elsewhere is not guaranteed. The official site
-  may redirect or refuse requests from other countries.
+- The official website decides which episodes play in your country. In Austria and Germany that is
+  almost everything up to season 26. In the USA only a changing selection is free, 29 episodes in
+  December 2026. ParkStream lists only what the site plays at your location.
+- Seasons 27 to 29 are not free in any of these countries at the moment.
+- You can choose the languages the site offers in your country: English and German in Austria and
+  Germany, English and Spanish in the USA. Other settings fall back to English there.
+- The episode list is refreshed every 12 hours. **Clear cache** refreshes it at once.
 - The official streams contain inserted advertising breaks.
 - The current video service does not provide separate subtitles to the add-on.
 - Season descriptions without a translation fall back to English.
@@ -99,10 +101,8 @@ steps to reproduce it.
 
 ## Data sources
 
-- Episode lists: the `addon-data` branch of
-  [wargio/plugin.video.southpark_unofficial](https://github.com/wargio/plugin.video.southpark_unofficial/tree/addon-data).
-- Streams, episode stills, English and German season descriptions and runtimes: the official
-  South Park websites.
+- Episode lists, streams, episode stills, English and German season descriptions and runtimes: the
+  official South Park websites.
 - Spanish and Portuguese season descriptions: [TheTVDB](https://thetvdb.com/series/south-park).
   Locations without descriptions in their own language fall back to English.
 
@@ -116,11 +116,11 @@ python3 -m unittest discover -s tests -v
 ```
 
 On Windows, use `python` in place of `python3` if that is your Python command.
-The tests cover stream resolution with fixtures; they do not verify live playback or
+The tests cover the episode list and stream resolution with fixtures; they do not verify live playback or
 regional availability.
 
 `tools/generate-episode-metadata.py` regenerates `resources/data/episode-metadata.json`
-from upstream episode lists and the official episode pages. It performs live requests;
+from the official episode list and pages. It performs live requests;
 see the script's help for region and worker options. Changes are recorded in
 [changelog.txt](changelog.txt).
 
