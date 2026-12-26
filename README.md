@@ -44,7 +44,7 @@ current HLS streams; `inputstream.adaptive` is not required.
 Recommended, with automatic updates:
 
 1. Download the repository installer
-   [`repository.kodiallen-1.0.1.zip`](https://github.com/Kodi-Allen/kodi-repo/raw/main/repository.kodiallen/repository.kodiallen-1.0.1.zip)
+   [`repository.kodiallen-1.1.0.zip`](https://github.com/Kodi-Allen/kodi-repo/raw/main/repository.kodiallen-1.1.0.zip)
    to a location Kodi can access.
 2. In Kodi, enable *Settings → System → Add-ons → Unknown sources*.
 3. Open *Settings → Add-ons → Install from zip file* and select the repository ZIP.
