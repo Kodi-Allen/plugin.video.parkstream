@@ -21,7 +21,7 @@ The screenshot shows Kodi 21.1 with the Aeon Tajo skin; the appearance depends o
 
 ## Features
 
-- Playback from the official South Park video service through Kodi's own player
+- Playback from the official South Park video service
 - Episode list straight from the official site: new seasons appear by themselves as soon as they can be played
 - Season lists with covers, descriptions and premiere years
 - Episode list with official episode stills, air dates and runtimes
@@ -33,12 +33,13 @@ The screenshot shows Kodi 21.1 with the Aeon Tajo skin; the appearance depends o
 
 ## Requirements
 
-- **Kodi 21 (Omega)**, tested on a Vero 4K+ (OSMC) with Kodi 21.1.
+- **Kodi 21 (Omega)**, tested on a Vero 4K+ (OSMC) with Kodi 21.1, or
+- **Kodi 22 (Piers)**, tested on an Xbox with release candidate 2. ParkStream plays through
+  *InputStream Adaptive* there; Kodi offers to install it if it is missing.
 - Access to the official South Park site for your selected region. Episode availability depends
   on your location and the regional catalogue.
 
-Kodi 19, 20 and 22 have not been tested. No additional playback add-on is required for the
-current HLS streams; `inputstream.adaptive` is not required.
+Kodi 21 needs no additional playback add-on. Kodi 19 and 20 have not been tested.
 
 ## Installation
 

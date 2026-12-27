@@ -14,7 +14,8 @@ import xbmcgui
 import xbmcaddon
 import time
 from catalogue import fetch_episodes
-from stream_resolver import StreamResolutionError, reduce_master_playlist, resolve_episode_stream
+from stream_resolver import (StreamResolutionError, adaptive_properties, needs_adaptive,
+	reduce_master_playlist, resolve_episode_stream)
 
 # .major cannot be used in older versions, like kodi 16.
 IS_PY3 = sys.version_info[0] > 2
@@ -37,6 +38,7 @@ WARNING_TIMEOUT_LONG  = 7000
 WARNING_TIMEOUT_SHORT = 3000
 HTTP_TIMEOUT = 20
 CATALOGUE_MAX_AGE = 12 * 3600
+ADAPTIVE_ADDON = "inputstream.adaptive"
 
 SHOW_TITLE     = "South Park"
 IMAGE_HOST_OLD = "images.viacbs.tech"
@@ -166,6 +168,15 @@ def _bandwidth_limit():
 		return int(_json.loads(answer)["result"]["value"]) * 1000
 	except (KeyError, TypeError, ValueError):
 		return 0
+
+def _adaptive_ready():
+	"""True if inputstream.adaptive can be used; Kodi asks the user to add or enable it if not"""
+	enabled = "System.AddonIsEnabled({})".format(ADAPTIVE_ADDON)
+	if xbmc.getCondVisibility(enabled):
+		return True
+	action = "EnableAddon" if xbmc.getCondVisibility("System.HasAddon({})".format(ADAPTIVE_ADDON)) else "InstallAddon"
+	xbmc.executebuiltin("{}({})".format(action, ADAPTIVE_ADDON), True)
+	return xbmc.getCondVisibility(enabled)
 
 def _decode_dictionary(string):
 	newd = {}
@@ -505,11 +516,14 @@ class SouthParkAddon(object):
 			self.notify("{0} {1}".format(self.i18n.WARNING_LOADING, _encode(data["title"])), WARNING_TIMEOUT_SHORT)
 		streams   = []
 		subtitles = []
+		adaptive  = needs_adaptive(KODI_VERSION_MAJOR)
 		try:
 			stream = resolve_episode_stream(
 				self.options.audio(True), data.get("url"), lambda url: _http_get(url, False))
 			if stream["manifest_type"] == "hls":
-				streams.append(self.fast_playlist(stream["source"]))
+				if adaptive and not _adaptive_ready():
+					log_error("{} is missing, Kodi {} cannot play the episode".format(ADAPTIVE_ADDON, KODI_VERSION_MAJOR))
+				streams.append(stream["source"] if adaptive else self.fast_playlist(stream["source"]))
 				subtitles.append(None)
 			else:
 				log_error("Unsupported manifest type: {}".format(stream["manifest_type"]))
@@ -542,6 +556,10 @@ class SouthParkAddon(object):
 				'banner': self.paths.BANNER, 'tvshow.banner': self.paths.BANNER})
 			playitem.setInfo('video', {'Title': title, 'Plot': data["details"], 'Season': season, 'Episode': episode, 'Aired': _date(data.get("date", "")), 'TVShowTitle': SHOW_TITLE, 'mediatype': 'episode'})
 			playitem.setMimeType("application/vnd.apple.mpegurl")
+			if adaptive:
+				playitem.setContentLookup(False)
+				for name, value in adaptive_properties(_bandwidth_limit()).items():
+					playitem.setProperty(name, value)
 
 			if subtitles[i] != None and show_subs:
 				playitem.setSubtitles([subtitles[i]])

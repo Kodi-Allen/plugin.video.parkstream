@@ -123,6 +123,22 @@ def reduce_master_playlist(text, base_url, limit=0):
 	return "\n".join(result) + "\n"
 
 
+def needs_adaptive(kodi_major):
+	"""Kodi 22 reads HLS with a newer FFmpeg that refuses the shortened local playlist."""
+	return kodi_major >= 22
+
+
+def adaptive_properties(limit=0):
+	"""List item properties for inputstream.adaptive: best quality from the first
+	second, or the best one below Kodi's own bandwidth limit (bits per second)."""
+	properties = {"inputstream": "inputstream.adaptive"}
+	if limit > 0:
+		properties["inputstream.adaptive.chooser_bandwidth_max"] = str(limit)
+	else:
+		properties["inputstream.adaptive.stream_selection_type"] = "fixed-res"
+	return properties
+
+
 def _fetch_json(http_get, url, description):
 	try:
 		data = http_get(url)

@@ -102,6 +102,22 @@ class StreamResolverTests(unittest.TestCase):
 		self.assertEqual(build_episode_page_url("eu", "/episodes/x"), "https://www.southparkstudios.com/episodes/x")
 
 
+class AdaptiveTest(unittest.TestCase):
+	def test_only_kodi_22_and_later(self):
+		self.assertEqual([stream_resolver.needs_adaptive(n) for n in (19, 20, 21, 22, 23)],
+			[False, False, False, True, True])
+
+	def test_best_quality_without_a_limit(self):
+		self.assertEqual(stream_resolver.adaptive_properties(), {
+			"inputstream": "inputstream.adaptive",
+			"inputstream.adaptive.stream_selection_type": "fixed-res"})
+
+	def test_kodi_bandwidth_limit_is_kept(self):
+		self.assertEqual(stream_resolver.adaptive_properties(3000000), {
+			"inputstream": "inputstream.adaptive",
+			"inputstream.adaptive.chooser_bandwidth_max": "3000000"})
+
+
 class MasterPlaylistTest(unittest.TestCase):
 	MASTER = """#EXTM3U
 
